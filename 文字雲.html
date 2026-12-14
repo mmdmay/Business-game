@@ -1,0 +1,1479 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>即時互動：投票與文字雲</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Noto Sans TC & Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- QRCode.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <!-- Canvas Confetti -->
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['"Noto Sans TC"', 'Inter', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            font-family: 'Noto Sans TC', 'Inter', sans-serif;
+            background-color: #F8FAFC;
+            color: #0F172A;
+            overflow-x: hidden;
+        }
+        .word-cloud-item {
+            transition: all 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+            display: inline-block;
+            cursor: default;
+            user-select: none;
+        }
+        .word-cloud-item:hover {
+            transform: scale(1.12) !important;
+            z-index: 20;
+            filter: brightness(1.08);
+        }
+        .presentation-fullscreen {
+            position: fixed !important;
+            inset: 0 !important;
+            z-index: 50 !important;
+            border-radius: 0 !important;
+            margin: 0 !important;
+            width: 100vw !important;
+            height: 100vh !important;
+            overflow-y: auto !important;
+        }
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #F1F5F9;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #CBD5E1;
+            border-radius: 9999px;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+    <!-- 本地預覽模式提示條（可收合） -->
+    <div id="local-mode-banner" class="hidden bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs sm:text-sm">
+        <div class="max-w-6xl mx-auto flex items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5">
+                <i data-lucide="info" class="w-4 h-4 text-amber-600 shrink-0"></i>
+                <span>
+                    <strong>目前為本地預覽模式：</strong>尚未填入 Firebase 設定碼。填入設定碼並上傳 GitHub Pages 後即可跨裝置即時同步，現在可先開兩個分頁測試互動。
+                </span>
+            </div>
+            <button id="btn-close-local-banner" class="p-1 rounded-lg hover:bg-amber-200/60 text-amber-700 shrink-0" title="收合提示">
+                <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+        </div>
+    </div>
+
+    <!-- 全域通知 Toast（取代 alert） -->
+    <div id="toast-container" class="fixed top-4 right-4 z-[100] flex flex-col gap-2 pointer-events-none max-w-sm w-full px-4 sm:px-0"></div>
+
+    <!-- ==================== 1. 首頁（雙卡片角色入口） ==================== -->
+    <main id="view-home" class="hidden flex-1 flex flex-col justify-center items-center px-4 py-10 sm:py-14 max-w-5xl mx-auto w-full">
+        <!-- 連線狀態標籤 -->
+        <div id="home-status-badge" class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-slate-100 text-slate-600 font-semibold text-xs sm:text-sm mb-5 border border-slate-200 shadow-sm">
+            <span id="home-status-dot" class="w-2 h-2 rounded-full bg-amber-500"></span>
+            <span id="home-status-text">偵測連線模式中...</span>
+        </div>
+
+        <!-- 標題與副標 -->
+        <div class="text-center max-w-2xl mx-auto mb-10 sm:mb-12">
+            <h1 class="text-3xl sm:text-5xl font-black text-slate-900 tracking-tight mb-4 leading-tight">
+                即時互動：<span class="text-indigo-600">投票</span>與<span class="text-emerald-600">文字雲</span>
+            </h1>
+            <p class="text-base sm:text-lg text-slate-600 leading-relaxed">
+                觀眾掃 QR code 就能作答。選擇題顯示各選項比例，討論題用文字雲呈現，出現越多次的答案字越大。
+            </p>
+        </div>
+
+        <!-- 雙卡片區 -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8 w-full">
+            <!-- 卡片一：我是觀眾 -->
+            <div class="bg-white rounded-3xl p-6 sm:p-8 shadow-xl shadow-slate-200/60 border border-slate-100 flex flex-col justify-between">
+                <div>
+                    <div class="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mb-6 border border-emerald-100">
+                        <i data-lucide="smartphone" class="w-7 h-7"></i>
+                    </div>
+                    <h2 class="text-2xl font-bold text-slate-900 mb-2">我是觀眾</h2>
+                    <p class="text-slate-500 text-sm sm:text-base mb-6">
+                        輸入簡報畫面上的 6 位數房間代碼，立即參與即時投票或送出你的想法。
+                    </p>
+                </div>
+
+                <form id="form-join-audience" class="space-y-4">
+                    <div>
+                        <label for="input-room-code" class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">房間代碼 (6 位數字)</label>
+                        <div class="relative">
+                            <span class="absolute inset-y-0 left-0 pl-4 flex items-center text-slate-400 font-bold text-lg">#</span>
+                            <input type="text" id="input-room-code" inputmode="numeric" maxlength="6" placeholder="輸入 6 位數代碼"
+                                class="w-full pl-9 pr-4 py-3.5 text-xl sm:text-2xl font-extrabold tracking-[0.25em] text-center bg-slate-50 border-2 border-slate-200 rounded-2xl focus:outline-none focus:border-emerald-500 focus:bg-white transition-colors text-slate-800 placeholder:text-slate-300 placeholder:tracking-normal placeholder:font-normal placeholder:text-base">
+                        </div>
+                    </div>
+                    <button type="submit" class="w-full py-3.5 px-6 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold text-lg shadow-lg shadow-emerald-600/20 transition-all flex items-center justify-center gap-2">
+                        <span>加入</span>
+                        <i data-lucide="arrow-right" class="w-5 h-5"></i>
+                    </button>
+                </form>
+            </div>
+
+            <!-- 卡片二：我是主持人 -->
+            <div class="bg-white rounded-3xl p-6 sm:p-8 shadow-xl shadow-slate-200/60 border border-slate-100 flex flex-col justify-between">
+                <div>
+                    <div class="w-14 h-14 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mb-6 border border-indigo-100">
+                        <i data-lucide="presentation" class="w-7 h-7"></i>
+                    </div>
+                    <h2 class="text-2xl font-bold text-slate-900 mb-2">我是主持人</h2>
+                    <p class="text-slate-500 text-sm sm:text-base mb-6">
+                        一鍵建立專屬互動房間，內建 2 題示範題目，可隨時新增選擇題與文字雲並投影結果。
+                    </p>
+                </div>
+
+                <div class="space-y-4">
+                    <button id="btn-create-session" class="w-full py-3.5 px-6 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white font-bold text-lg shadow-lg shadow-indigo-600/20 transition-all flex items-center justify-center gap-2">
+                        <i data-lucide="plus-circle" class="w-5 h-5"></i>
+                        <span>建立新活動</span>
+                    </button>
+
+                    <!-- 重新進入主持 -->
+                    <div class="pt-3 border-t border-slate-100">
+                        <p class="text-xs font-semibold text-slate-400 mb-2">誤關分頁？輸入既有代碼重新進入主持：</p>
+                        <div class="flex gap-2">
+                            <input type="text" id="input-host-rejoin" inputmode="numeric" maxlength="6" placeholder="既有 6 位數代碼"
+                                class="flex-1 px-3.5 py-2.5 text-sm font-mono font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500 focus:bg-white">
+                            <button id="btn-rejoin-host" type="button" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm rounded-xl transition-colors whitespace-nowrap">
+                                重新進入主持
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- ==================== 2. 主持人頁面（簡報投影與題目管理） ==================== -->
+    <div id="view-host" class="hidden flex-1 flex flex-col min-h-screen bg-slate-100">
+        <!-- 頂部工具列 -->
+        <header class="bg-white border-b border-slate-200 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-30">
+            <div class="flex items-center gap-3">
+                <button id="btn-host-home" class="p-2 rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors" title="返回首頁">
+                    <i data-lucide="home" class="w-5 h-5"></i>
+                </button>
+                <div class="h-6 w-px bg-slate-200"></div>
+                <div class="flex items-center gap-2">
+                    <span class="font-black text-slate-900 text-base sm:text-lg">主持人控制台</span>
+                    <span id="host-conn-badge" class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 text-xs font-bold rounded-full bg-slate-100 text-slate-600">
+                        <span id="host-conn-dot" class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                        <span id="host-conn-text">即時同步</span>
+                    </span>
+                </div>
+            </div>
+
+            <!-- 房間代碼與分享工具 -->
+            <div class="flex items-center gap-2 sm:gap-3 flex-wrap">
+                <div class="flex items-center gap-2 bg-indigo-50 border border-indigo-200 px-3.5 py-1.5 rounded-xl">
+                    <span class="text-xs font-bold text-indigo-500">代碼</span>
+                    <span id="host-room-code-display" class="font-mono font-black text-xl sm:text-2xl text-indigo-700 tracking-wider">------</span>
+                </div>
+                <button id="btn-copy-link" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm flex items-center gap-1.5 transition-colors">
+                    <i data-lucide="copy" class="w-4 h-4"></i>
+                    <span class="hidden sm:inline">複製觀眾連結</span>
+                </button>
+                <button id="btn-show-qr-modal" class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs sm:text-sm flex items-center gap-1.5 transition-colors">
+                    <i data-lucide="qr-code" class="w-4 h-4"></i>
+                    <span>放大 QR Code</span>
+                </button>
+                <button id="btn-top-fullscreen" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs sm:text-sm flex items-center gap-1.5 transition-colors" title="全螢幕投影">
+                    <i data-lucide="maximize-2" class="w-4 h-4"></i>
+                    <span class="hidden md:inline">全螢幕投影</span>
+                </button>
+            </div>
+        </header>
+
+        <!-- 主體工作區 -->
+        <div class="flex-1 flex flex-col lg:flex-row max-w-[1600px] w-full mx-auto p-4 sm:p-6 gap-6">
+            <!-- 左側欄：QR 小卡 + 題目管理 -->
+            <aside class="w-full lg:w-80 xl:w-96 flex flex-col gap-4 shrink-0">
+                <!-- 側邊 QR 卡片 -->
+                <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200/80 flex items-center gap-4">
+                    <div id="sidebar-qrcode" class="w-20 h-20 bg-white p-1 rounded-xl border border-slate-100 shrink-0 flex items-center justify-center cursor-pointer" title="點擊放大 QR Code"></div>
+                    <div class="min-w-0 flex-1">
+                        <p class="text-xs font-bold text-slate-400 uppercase">掃碼立即參與</p>
+                        <p class="text-xl font-black text-slate-800 tracking-wider font-mono" id="sidebar-code-text">------</p>
+                        <p class="text-xs text-slate-500 truncate mt-0.5" id="sidebar-join-url">載入連結中...</p>
+                    </div>
+                </div>
+
+                <!-- 題目清單 -->
+                <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 flex-1 flex flex-col overflow-hidden">
+                    <div class="p-4 border-b border-slate-100 flex items-center justify-between">
+                        <h3 class="font-bold text-slate-800 flex items-center gap-2">
+                            <i data-lucide="list-ordered" class="w-4 h-4 text-indigo-600"></i>
+                            <span>題目列表 (<span id="question-count">0</span>)</span>
+                        </h3>
+                        <button id="btn-open-add-modal" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1 shadow-sm transition-colors">
+                            <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+                            <span>新增題目</span>
+                        </button>
+                    </div>
+                    <div id="host-question-list" class="p-3 space-y-2 overflow-y-auto max-h-[360px] lg:max-h-[calc(100vh-340px)] flex-1">
+                        <!-- 動態題目列表 -->
+                    </div>
+                </div>
+            </aside>
+
+            <!-- 右側主畫面：投影視覺化舞台 -->
+            <section id="presentation-stage" class="flex-1 bg-white rounded-3xl shadow-md border border-slate-200/80 flex flex-col justify-between overflow-hidden transition-all">
+                <!-- 投影頂部資訊列 -->
+                <div class="px-6 sm:px-10 pt-6 pb-4 flex flex-wrap items-center justify-between gap-4 border-b border-slate-100">
+                    <div class="flex items-center gap-2.5 flex-wrap">
+                        <span id="stage-q-badge" class="px-3 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-100">
+                            第 1 題・選擇題
+                        </span>
+                        <span id="stage-status-badge" class="px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1.5">
+                            <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                            開放作答中
+                        </span>
+                    </div>
+
+                    <div class="flex items-center gap-3">
+                        <div class="flex items-center gap-2 bg-slate-900 text-white px-4 py-1.5 rounded-full shadow-sm">
+                            <i data-lucide="users" class="w-4 h-4 text-emerald-400"></i>
+                            <span id="stage-count-label" class="text-xs text-slate-300">總作答數</span>
+                            <span id="stage-response-count" class="font-mono font-black text-base sm:text-lg">0</span>
+                        </div>
+                        <button id="btn-exit-fullscreen" class="hidden px-3 py-1.5 rounded-full bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-xs items-center gap-1.5">
+                            <i data-lucide="minimize-2" class="w-3.5 h-3.5"></i>
+                            <span>退出全螢幕</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 投影核心區域 -->
+                <div class="flex-1 px-6 sm:px-12 py-6 sm:py-8 flex flex-col justify-center overflow-y-auto">
+                    <h2 id="stage-question-title" class="text-2xl sm:text-4xl lg:text-5xl font-black text-slate-900 leading-tight mb-8 text-center sm:text-left">
+                        載入題目中...
+                    </h2>
+
+                    <!-- 隱藏結果遮罩 -->
+                    <div id="stage-hidden-results-banner" class="hidden flex-1 flex flex-col items-center justify-center py-12 px-4 bg-slate-50 rounded-3xl border-2 border-dashed border-slate-200 text-center">
+                        <div class="w-16 h-16 rounded-full bg-indigo-100 text-indigo-600 flex items-center justify-center mb-4">
+                            <i data-lucide="eye-off" class="w-8 h-8"></i>
+                        </div>
+                        <h3 id="stage-hidden-count-text" class="text-xl sm:text-2xl font-black text-slate-800 mb-2">結果已隱藏，目前已有 0 人作答</h3>
+                        <p class="text-slate-500 text-sm sm:text-base max-w-md">為避免觀眾產生從眾效應，統計圖表暫時隱藏。點擊下方「顯示結果」即可揭曉！</p>
+                    </div>
+
+                    <!-- A. 選擇題長條圖 -->
+                    <div id="stage-poll-container" class="space-y-4 sm:space-y-5 max-w-4xl w-full mx-auto"></div>
+
+                    <!-- B. 文字雲畫布 -->
+                    <div id="stage-wordcloud-container" class="hidden flex-1 flex flex-col justify-center min-h-[300px]">
+                        <div id="wordcloud-canvas" class="flex flex-wrap items-center justify-center content-center gap-x-6 gap-y-4 p-6 min-h-[280px] bg-slate-50/80 rounded-3xl border border-slate-100">
+                            <p class="text-slate-400 text-base">等待觀眾送出第一個詞彙...</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 主持人底部控制列 -->
+                <div class="bg-slate-50 border-t border-slate-200 px-4 sm:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-center gap-2">
+                        <button id="btn-prev-q" class="px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-40 disabled:pointer-events-none text-slate-700 font-bold text-sm flex items-center gap-1 transition-colors">
+                            <i data-lucide="chevron-left" class="w-4 h-4"></i>
+                            <span>上一題</span>
+                        </button>
+                        <button id="btn-next-q" class="px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-40 disabled:pointer-events-none text-slate-700 font-bold text-sm flex items-center gap-1 transition-colors">
+                            <span>下一題</span>
+                            <i data-lucide="chevron-right" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <button id="btn-toggle-results" class="px-3.5 py-2 rounded-xl bg-slate-700 hover:bg-slate-800 text-white font-bold text-sm flex items-center gap-1.5 shadow-sm transition-colors">
+                            <i data-lucide="eye-off" class="w-4 h-4"></i>
+                            <span id="text-toggle-results">隱藏結果</span>
+                        </button>
+                        <button id="btn-toggle-lock" class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm flex items-center gap-1.5 shadow-sm transition-colors">
+                            <i data-lucide="lock" class="w-4 h-4"></i>
+                            <span id="text-toggle-lock">鎖定作答</span>
+                        </button>
+                        <button id="btn-reset-responses" class="px-3.5 py-2 rounded-xl bg-white border border-rose-200 hover:bg-rose-50 text-rose-600 font-bold text-sm flex items-center gap-1.5 transition-colors">
+                            <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+                            <span class="hidden sm:inline">重置本題</span>
+                        </button>
+                        <button id="btn-export-csv" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm flex items-center gap-1.5 shadow-sm transition-colors">
+                            <i data-lucide="download" class="w-4 h-4"></i>
+                            <span class="hidden sm:inline">匯出 CSV</span>
+                        </button>
+                    </div>
+                </div>
+            </section>
+        </div>
+    </div>
+
+    <!-- ==================== 3. 觀眾作答頁面（手機優先 RWD） ==================== -->
+    <div id="view-audience" class="hidden flex-1 flex flex-col min-h-screen bg-slate-50">
+        <header class="bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between sticky top-0 z-20">
+            <div class="flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                <span class="text-xs font-bold text-slate-500">房間代碼</span>
+                <span id="audience-room-code" class="font-mono font-black text-base text-indigo-600 bg-indigo-50 px-2.5 py-0.5 rounded-lg">------</span>
+            </div>
+            <button id="btn-audience-leave" class="text-xs font-bold text-slate-500 hover:text-rose-600 px-3 py-1.5 rounded-lg hover:bg-slate-100 transition-colors">
+                離開活動
+            </button>
+        </header>
+
+        <main class="flex-1 max-w-lg w-full mx-auto px-4 py-6 sm:py-10 flex flex-col justify-between">
+            <!-- 狀態一：題目已鎖定 -->
+            <div id="audience-locked-state" class="hidden flex-1 flex flex-col items-center justify-center text-center py-12 px-6 bg-white rounded-3xl shadow-sm border border-slate-200/80">
+                <div class="w-20 h-20 rounded-full bg-amber-50 text-amber-500 flex items-center justify-center mb-5 border border-amber-100">
+                    <i data-lucide="lock" class="w-9 h-9"></i>
+                </div>
+                <h2 class="text-2xl font-black text-slate-900 mb-2">主持人已鎖定本題，請看大螢幕</h2>
+                <p class="text-slate-500 text-sm sm:text-base leading-relaxed">
+                    當主持人切換下一題或重新開放作答時，你的手機畫面將會自動更新。
+                </p>
+            </div>
+
+            <!-- 狀態二：正常作答區 -->
+            <div id="audience-active-state" class="space-y-6">
+                <div class="bg-white rounded-3xl p-6 shadow-sm border border-slate-200/80">
+                    <div class="flex items-center justify-between mb-3">
+                        <span id="audience-q-type-badge" class="px-3 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700">選擇題</span>
+                        <span id="audience-q-number" class="text-xs font-bold text-slate-400">第 1 題</span>
+                    </div>
+                    <h1 id="audience-question-title" class="text-xl sm:text-2xl font-black text-slate-900 leading-snug">
+                        等待題目載入...
+                    </h1>
+                </div>
+
+                <!-- A. 觀眾選擇題作答 -->
+                <div id="audience-poll-section" class="hidden space-y-3">
+                    <div id="audience-poll-options" class="space-y-3"></div>
+                    <button id="btn-submit-poll" disabled class="w-full mt-4 py-4 px-6 rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-bold text-lg shadow-lg shadow-indigo-600/20 transition-all">
+                        送出投票
+                    </button>
+                </div>
+
+                <!-- 選擇題已投票畫面 -->
+                <div id="audience-poll-submitted" class="hidden bg-white rounded-3xl p-6 shadow-sm border border-emerald-200 text-center space-y-3">
+                    <div class="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
+                        <i data-lucide="check" class="w-8 h-8"></i>
+                    </div>
+                    <h3 class="text-xl font-black text-slate-900">已收到你的投票！</h3>
+                    <p class="text-sm text-slate-600">你選擇了：<span id="audience-my-choice" class="font-bold text-indigo-600"></span></p>
+                    <p class="text-xs text-slate-400 pt-2">請看大螢幕即時結果，主持人換題時畫面會自動切換。</p>
+                </div>
+
+                <!-- B. 觀眾文字雲作答 -->
+                <div id="audience-wordcloud-section" class="hidden space-y-5">
+                    <div class="bg-white rounded-3xl p-6 shadow-sm border border-slate-200/80 space-y-4">
+                        <div class="flex items-center justify-between">
+                            <label for="input-audience-word" class="text-sm font-bold text-slate-700">輸入你的想法或關鍵字</label>
+                            <span id="audience-word-quota" class="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700">
+                                還可送出 3 次
+                            </span>
+                        </div>
+                        <form id="form-submit-word" class="space-y-3">
+                            <input type="text" id="input-audience-word" maxlength="25" placeholder="請輸入詞彙（最多 25 字）" required
+                                class="w-full px-4 py-3.5 text-lg font-medium bg-slate-50 border-2 border-slate-200 rounded-2xl focus:outline-none focus:border-emerald-500 focus:bg-white transition-colors">
+                            <button type="submit" id="btn-submit-word" class="w-full py-3.5 px-6 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white font-bold text-lg shadow-lg shadow-emerald-600/20 transition-all flex items-center justify-center gap-2">
+                                <i data-lucide="send" class="w-5 h-5"></i>
+                                <span>送出詞彙</span>
+                            </button>
+                        </form>
+                    </div>
+
+                    <div id="audience-submitted-words-box" class="hidden bg-white rounded-3xl p-5 shadow-sm border border-slate-200/80">
+                        <p class="text-xs font-bold text-slate-400 mb-3">你已送出的詞彙：</p>
+                        <div id="audience-submitted-words-list" class="flex flex-wrap gap-2"></div>
+                    </div>
+                </div>
+            </div>
+
+            <footer class="text-center pt-8 pb-2">
+                <p class="text-xs text-slate-400">即時互動：投票與文字雲・畫面隨主持人自動同步</p>
+            </footer>
+        </main>
+    </div>
+
+    <!-- ==================== 彈窗 1：放大 QR Code ==================== -->
+    <div id="modal-qr" class="hidden fixed inset-0 bg-slate-900/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 text-center shadow-2xl relative">
+            <button id="btn-close-qr-modal" class="absolute top-4 right-4 w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center">
+                <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+            <span class="inline-block px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 font-bold text-xs mb-2">掃描加入即時互動</span>
+            <h3 class="text-2xl font-black text-slate-900 mb-6">手機掃碼立即作答</h3>
+            <div class="bg-white p-4 rounded-2xl border-2 border-slate-100 shadow-inner inline-block mb-6">
+                <div id="modal-qrcode-container" class="flex items-center justify-center"></div>
+            </div>
+            <div class="bg-slate-50 rounded-2xl p-4 border border-slate-200/80">
+                <p class="text-xs font-bold text-slate-400 uppercase mb-1">或輸入 6 位數房間代碼</p>
+                <p id="modal-room-code" class="text-4xl font-mono font-black text-indigo-600 tracking-[0.2em]">------</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== 彈窗 2：新增題目 ==================== -->
+    <div id="modal-question-editor" class="hidden fixed inset-0 bg-slate-900/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
+        <div class="bg-white rounded-3xl max-w-xl w-full p-6 sm:p-8 shadow-2xl my-8">
+            <div class="flex items-center justify-between pb-4 border-b border-slate-100 mb-6">
+                <h3 class="text-xl font-black text-slate-900">新增互動題目</h3>
+                <button id="btn-close-editor-modal" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <form id="form-question-editor" class="space-y-5">
+                <div>
+                    <label class="block text-sm font-bold text-slate-700 mb-2">選擇題型</label>
+                    <div class="grid grid-cols-2 gap-3">
+                        <label class="cursor-pointer">
+                            <input type="radio" name="q-type" value="poll" class="peer sr-only" checked>
+                            <div class="p-3.5 rounded-2xl border-2 border-slate-200 peer-checked:border-indigo-600 peer-checked:bg-indigo-50/50 transition-all flex items-center gap-3">
+                                <div class="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-600 flex items-center justify-center">
+                                    <i data-lucide="bar-chart-3" class="w-5 h-5"></i>
+                                </div>
+                                <div>
+                                    <p class="font-bold text-slate-900 text-sm">選擇題</p>
+                                    <p class="text-xs text-slate-500">顯示長條圖比例</p>
+                                </div>
+                            </div>
+                        </label>
+                        <label class="cursor-pointer">
+                            <input type="radio" name="q-type" value="wordcloud" class="peer sr-only">
+                            <div class="p-3.5 rounded-2xl border-2 border-slate-200 peer-checked:border-emerald-600 peer-checked:bg-emerald-50/50 transition-all flex items-center gap-3">
+                                <div class="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center">
+                                    <i data-lucide="cloud" class="w-5 h-5"></i>
+                                </div>
+                                <div>
+                                    <p class="font-bold text-slate-900 text-sm">文字雲</p>
+                                    <p class="text-xs text-slate-500">詞頻越高字越大</p>
+                                </div>
+                            </div>
+                        </label>
+                    </div>
+                </div>
+
+                <div>
+                    <label for="editor-q-title" class="block text-sm font-bold text-slate-700 mb-1.5">題目標題 <span class="text-rose-500">*</span></label>
+                    <input type="text" id="editor-q-title" required maxlength="100" placeholder="例如：你最喜歡今天的哪個環節？"
+                        class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500 focus:bg-white font-medium">
+                </div>
+
+                <div id="editor-poll-options-group" class="space-y-3">
+                    <div class="flex items-center justify-between">
+                        <label class="text-sm font-bold text-slate-700">選項設定 (2～8 個)</label>
+                        <button type="button" id="btn-add-option-field" class="text-xs font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1">
+                            <i data-lucide="plus" class="w-3.5 h-3.5"></i> 新增選項
+                        </button>
+                    </div>
+                    <div id="editor-options-list" class="space-y-2 max-h-60 overflow-y-auto pr-1"></div>
+                </div>
+
+                <div class="pt-4 border-t border-slate-100 flex justify-end gap-3">
+                    <button type="button" id="btn-cancel-editor" class="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm">取消</button>
+                    <button type="submit" class="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-md shadow-indigo-600/20">儲存並切換至此題</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ==================== 彈窗 3：確認重置票數（取代 confirm） ==================== -->
+    <div id="modal-confirm-reset" class="hidden fixed inset-0 bg-slate-900/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-sm w-full p-6 text-center shadow-2xl">
+            <div class="w-14 h-14 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center mx-auto mb-4">
+                <i data-lucide="alert-triangle" class="w-7 h-7"></i>
+            </div>
+            <h3 class="text-xl font-black text-slate-900 mb-2">確定要重置本題票數嗎？</h3>
+            <p class="text-sm text-slate-500 mb-6">將會清空目前題目的所有觀眾作答紀錄，此動作無法復原。</p>
+            <div class="flex gap-3">
+                <button id="btn-cancel-reset" class="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm">取消</button>
+                <button id="btn-confirm-reset" class="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm">確定清空</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== 核心程式與 Firebase 連線設定 ==================== -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+        import {
+            getFirestore, doc, getDoc, setDoc, updateDoc,
+            collection, addDoc, onSnapshot, query, where, getDocs, writeBatch
+        } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+        // =========================================================================
+        // 【★ 請在這裡填入你的 Firebase 專案設定碼 ★】
+        // 步驟：Firebase Console -> 專案設定 -> 您的應用程式 (網頁) -> 複製 firebaseConfig
+        // 只要啟用 Firestore Database 即可使用，無須開啟 Authentication！
+        // =========================================================================
+        const firebaseConfig = {
+		apiKey: "AIzaSyDR-7j8dx2nBBB-zuSJvGYPSzm99xpdCJA",
+	    	authDomain: "live-poll-4c47a.firebaseapp.com",
+    		projectId: "live-poll-4c47a",
+    		storageBucket: "live-poll-4c47a.firebasestorage.app",
+    		messagingSenderId: "1262709113",
+    		appId: "1:1262709113:web:1427e174edd783cd0967a8",
+    		measurementId: "G-WXV4CV28LL"
+
+        };
+        // =========================================================================
+
+        // 1. 偵測執行模式（雲端 Firestore 模式 vs 本地預覽模式）
+        const isCloudMode = Boolean(
+            firebaseConfig.apiKey &&
+            firebaseConfig.apiKey !== "YOUR_API_KEY" &&
+            firebaseConfig.projectId &&
+            firebaseConfig.projectId !== "YOUR_PROJECT_ID"
+        );
+
+        let db = null;
+        if (isCloudMode) {
+            try {
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+            } catch (err) {
+                console.error("Firebase 初始化失敗:", err);
+            }
+        }
+
+        // 本機跨分頁同步頻道（本地預覽模式用）
+        const localChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('live_poll_local_sync') : null;
+
+        // 取得或產生本機觀眾識別碼
+        function getClientId() {
+            let cid = localStorage.getItem('lp_client_id');
+            if (!cid) {
+                cid = 'c_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+                localStorage.setItem('lp_client_id', cid);
+            }
+            return cid;
+        }
+        const CLIENT_ID = getClientId();
+
+        // 應用程式狀態
+        const state = {
+            role: 'home',
+            roomCode: null,
+            roomData: null,
+            responses: [],
+            unsubRoom: null,
+            unsubResponses: null,
+            selectedOptionId: null,
+            isFullscreen: false
+        };
+
+        const POLL_COLORS = [
+            'bg-indigo-600', 'bg-emerald-500', 'bg-amber-500', 'bg-sky-500',
+            'bg-purple-600', 'bg-rose-500', 'bg-teal-500', 'bg-orange-500'
+        ];
+        const WC_COLORS = ['#4F46E5', '#10B981', '#0284C7', '#7C3AED', '#059669', '#D97706', '#E11D48', '#2563EB'];
+
+        // ==========================================
+        // 2. UI 工具函式
+        // ==========================================
+        function refreshIcons() {
+            if (window.lucide) window.lucide.createIcons();
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+        }
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            const styles = {
+                success: 'bg-emerald-600 text-white shadow-emerald-600/20',
+                error: 'bg-rose-600 text-white shadow-rose-600/20',
+                info: 'bg-slate-800 text-white shadow-slate-800/20'
+            };
+            toast.className = `${styles[type] || styles.info} px-4 py-3 rounded-2xl shadow-lg flex items-center gap-2.5 text-sm font-bold transition-all duration-300 opacity-0 translate-y-[-8px] pointer-events-auto`;
+            toast.innerHTML = `<span>${escapeHtml(message)}</span>`;
+            container.appendChild(toast);
+            requestAnimationFrame(() => toast.classList.remove('opacity-0', 'translate-y-[-8px]'));
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-[-8px]');
+                setTimeout(() => toast.remove(), 300);
+            }, 3200);
+        }
+
+        function updateConnectionStatusUI() {
+            const homeDot = document.getElementById('home-status-dot');
+            const homeText = document.getElementById('home-status-text');
+            const hostDot = document.getElementById('host-conn-dot');
+            const hostText = document.getElementById('host-conn-text');
+            const localBanner = document.getElementById('local-mode-banner');
+
+            if (isCloudMode && db) {
+                homeDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse';
+                homeText.textContent = '已連線至雲端即時資料庫';
+                hostDot.className = 'w-2 h-2 rounded-full bg-emerald-500 animate-pulse';
+                hostText.textContent = '已連線至雲端即時資料庫';
+                localBanner.classList.add('hidden');
+            } else {
+                homeDot.className = 'w-2.5 h-2.5 rounded-full bg-amber-500';
+                homeText.textContent = '本地預覽模式（雙分頁即時同步）';
+                hostDot.className = 'w-2 h-2 rounded-full bg-amber-500';
+                hostText.textContent = '本地預覽模式';
+                localBanner.classList.remove('hidden');
+            }
+        }
+
+        function switchView(view) {
+            state.role = view;
+            ['home', 'host', 'audience'].forEach(v => {
+                document.getElementById(`view-${v}`).classList.toggle('hidden', v !== view);
+            });
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            refreshIcons();
+        }
+
+        // 動態組合觀眾連結（確保 GitHub Pages 子路徑正確）
+        function getAudienceJoinUrl(roomCode) {
+            return window.location.href.split('?')[0] + '?code=' + roomCode;
+        }
+
+        function renderQRCodes(roomCode) {
+            const url = getAudienceJoinUrl(roomCode);
+            document.getElementById('sidebar-join-url').textContent = url;
+            document.getElementById('modal-room-code').textContent = roomCode;
+
+            const sideEl = document.getElementById('sidebar-qrcode');
+            sideEl.innerHTML = '';
+            new QRCode(sideEl, { text: url, width: 72, height: 72, colorDark: "#0F172A", colorLight: "#FFFFFF" });
+
+            const modalEl = document.getElementById('modal-qrcode-container');
+            modalEl.innerHTML = '';
+            new QRCode(modalEl, { text: url, width: 220, height: 220, colorDark: "#0F172A", colorLight: "#FFFFFF" });
+        }
+
+        // ==========================================
+        // 3. 資料存取抽象層（支援 Firestore 與本地預覽）
+        // ==========================================
+        function localGetRoom(code) {
+            try { return JSON.parse(localStorage.getItem(`lp_room_${code}`)); } catch { return null; }
+        }
+        function localSetRoom(code, data) {
+            localStorage.setItem(`lp_room_${code}`, JSON.stringify(data));
+            if (localChannel) localChannel.postMessage({ type: 'sync', roomCode: code });
+        }
+        function localGetResponses(code) {
+            try { return JSON.parse(localStorage.getItem(`lp_resp_${code}`)) || []; } catch { return []; }
+        }
+        function localSetResponses(code, list) {
+            localStorage.setItem(`lp_resp_${code}`, JSON.stringify(list));
+            if (localChannel) localChannel.postMessage({ type: 'sync', roomCode: code });
+        }
+
+        function handleFirestoreError(err, actionName) {
+            console.error(`${actionName}失敗:`, err);
+            if (err?.code === 'permission-denied') {
+                showToast("資料庫權限不足！請檢查 Firebase Firestore 安全規則是否已開放讀寫。", "error");
+            } else {
+                showToast(`${actionName}失敗，請檢查 Firebase 設定碼與網路連線。`, "error");
+            }
+        }
+
+        async function dbRoomExists(roomCode) {
+            if (!isCloudMode) return Boolean(localGetRoom(roomCode));
+            try {
+                const snap = await getDoc(doc(db, 'rooms', roomCode));
+                return snap.exists();
+            } catch (err) {
+                handleFirestoreError(err, "查詢房間");
+                return false;
+            }
+        }
+
+        async function dbCreateRoom(roomCode, data) {
+            if (!isCloudMode) {
+                localSetRoom(roomCode, data);
+                localSetResponses(roomCode, []);
+                return true;
+            }
+            try {
+                await setDoc(doc(db, 'rooms', roomCode), data);
+                return true;
+            } catch (err) {
+                handleFirestoreError(err, "建立活動");
+                return false;
+            }
+        }
+
+        async function dbUpdateRoom(roomCode, partialData) {
+            if (!isCloudMode) {
+                const current = localGetRoom(roomCode);
+                if (!current) return;
+                const updated = { ...current, ...partialData };
+                localSetRoom(roomCode, updated);
+                state.roomData = updated;
+                onRoomDataChanged();
+                return;
+            }
+            try {
+                await updateDoc(doc(db, 'rooms', roomCode), partialData);
+            } catch (err) {
+                handleFirestoreError(err, "更新活動");
+            }
+        }
+
+        async function dbAddResponse(roomCode, payload) {
+            if (!isCloudMode) {
+                const list = localGetResponses(roomCode);
+                list.push({ id: 'r_' + Date.now() + Math.random(), ...payload });
+                localSetResponses(roomCode, list);
+                state.responses = list;
+                onRoomDataChanged();
+                return true;
+            }
+            try {
+                await addDoc(collection(db, 'rooms', roomCode, 'responses'), payload);
+                return true;
+            } catch (err) {
+                handleFirestoreError(err, "送出作答");
+                return false;
+            }
+        }
+
+        async function dbResetQuestionResponses(roomCode, questionId) {
+            if (!isCloudMode) {
+                const filtered = localGetResponses(roomCode).filter(r => r.questionId !== questionId);
+                localSetResponses(roomCode, filtered);
+                state.responses = filtered;
+                onRoomDataChanged();
+                return true;
+            }
+            try {
+                const q = query(collection(db, 'rooms', roomCode, 'responses'), where('questionId', '==', questionId));
+                const snap = await getDocs(q);
+                const batch = writeBatch(db);
+                snap.forEach(d => batch.delete(d.ref));
+                await batch.commit();
+                return true;
+            } catch (err) {
+                handleFirestoreError(err, "重置票數");
+                return false;
+            }
+        }
+
+        function cleanupListeners() {
+            if (state.unsubRoom) { state.unsubRoom(); state.unsubRoom = null; }
+            if (state.unsubResponses) { state.unsubResponses(); state.unsubResponses = null; }
+        }
+
+        function subscribeRoom(roomCode) {
+            cleanupListeners();
+            state.roomCode = roomCode;
+
+            if (!isCloudMode) {
+                state.roomData = localGetRoom(roomCode);
+                state.responses = localGetResponses(roomCode);
+                onRoomDataChanged();
+                return;
+            }
+
+            state.unsubRoom = onSnapshot(doc(db, 'rooms', roomCode), (snap) => {
+                if (!snap.exists()) {
+                    showToast("找不到此房間代碼", "error");
+                    cleanupListeners();
+                    switchView('home');
+                    return;
+                }
+                state.roomData = snap.data();
+                onRoomDataChanged();
+            }, (err) => handleFirestoreError(err, "同步房間"));
+
+            state.unsubResponses = onSnapshot(collection(db, 'rooms', roomCode, 'responses'), (snap) => {
+                const list = [];
+                snap.forEach(d => list.push({ id: d.id, ...d.data() }));
+                state.responses = list;
+                onRoomDataChanged();
+            }, (err) => handleFirestoreError(err, "同步作答"));
+        }
+
+        // 本地模式跨分頁監聽
+        if (localChannel) {
+            localChannel.onmessage = (e) => {
+                if (!isCloudMode && e.data?.type === 'sync' && e.data.roomCode === state.roomCode) {
+                    state.roomData = localGetRoom(state.roomCode);
+                    state.responses = localGetResponses(state.roomCode);
+                    onRoomDataChanged();
+                }
+            };
+        }
+        window.addEventListener('storage', (e) => {
+            if (!isCloudMode && state.roomCode && (e.key === `lp_room_${state.roomCode}` || e.key === `lp_resp_${state.roomCode}`)) {
+                state.roomData = localGetRoom(state.roomCode);
+                state.responses = localGetResponses(state.roomCode);
+                onRoomDataChanged();
+            }
+        });
+
+        function onRoomDataChanged() {
+            if (state.role === 'host') renderHostUI();
+            else if (state.role === 'audience') renderAudienceUI();
+        }
+
+        // ==========================================
+        // 4. 主持人邏輯與渲染
+        // ==========================================
+        async function createNewSession() {
+            const roomCode = Math.floor(100000 + Math.random() * 900000).toString();
+            const q1Id = 'q_' + Date.now() + '_1';
+            const q2Id = 'q_' + Date.now() + '_2';
+
+            const initialRoom = {
+                createdAt: Date.now(),
+                activeQuestionId: q1Id,
+                questions: [
+                    {
+                        id: q1Id,
+                        type: 'poll',
+                        title: '大家今天主要是從哪裡參加這場活動的？',
+                        options: [
+                            { id: 'opt_1', text: '北部地區' },
+                            { id: 'opt_2', text: '中部地區' },
+                            { id: 'opt_3', text: '南部地區' },
+                            { id: 'opt_4', text: '東部 / 離島 / 海外' }
+                        ],
+                        isLocked: false,
+                        hideResults: false
+                    },
+                    {
+                        id: q2Id,
+                        type: 'wordcloud',
+                        title: '請用一個詞形容你現在的心情，或最想了解的主題！',
+                        options: [],
+                        isLocked: false,
+                        hideResults: false
+                    }
+                ]
+            };
+
+            const ok = await dbCreateRoom(roomCode, initialRoom);
+            if (ok) {
+                showToast(`已建立新活動！房間代碼：${roomCode}`, "success");
+                enterHostMode(roomCode);
+            }
+        }
+
+        async function enterHostMode(roomCode) {
+            if (!/^\d{6}$/.test(roomCode)) {
+                showToast("請輸入正確的 6 位數代碼", "error");
+                return;
+            }
+            const exists = await dbRoomExists(roomCode);
+            if (!exists) {
+                showToast("找不到此 6 位數活動代碼", "error");
+                return;
+            }
+            switchView('host');
+            document.getElementById('host-room-code-display').textContent = roomCode;
+            document.getElementById('sidebar-code-text').textContent = roomCode;
+            renderQRCodes(roomCode);
+            subscribeRoom(roomCode);
+        }
+
+        function getActiveQuestion() {
+            const qs = state.roomData?.questions || [];
+            if (qs.length === 0) return { q: null, index: -1 };
+            let idx = qs.findIndex(item => item.id === state.roomData.activeQuestionId);
+            if (idx === -1) idx = 0;
+            return { q: qs[idx], index: idx };
+        }
+
+        function renderHostUI() {
+            const data = state.roomData;
+            if (!data) return;
+            const questions = data.questions || [];
+            const { q: currentQ, index: currentIdx } = getActiveQuestion();
+
+            // 1. 渲染左側題目清單
+            document.getElementById('question-count').textContent = questions.length;
+            const listEl = document.getElementById('host-question-list');
+            listEl.innerHTML = questions.map((item, idx) => {
+                const isActive = currentQ && item.id === currentQ.id;
+                const count = state.responses.filter(r => r.questionId === item.id).length;
+                return `
+                    <div data-qid="${item.id}" class="host-q-item group p-3 rounded-xl border transition-all cursor-pointer ${isActive ? 'bg-indigo-50/90 border-indigo-500 shadow-sm' : 'bg-white border-slate-200/80 hover:border-indigo-300'}">
+                        <div class="flex items-center justify-between gap-2">
+                            <div class="flex items-center gap-2">
+                                <span class="w-6 h-6 rounded-lg text-xs font-black flex items-center justify-center ${isActive ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'}">${idx + 1}</span>
+                                <span class="text-xs font-bold ${item.type === 'poll' ? 'text-indigo-600' : 'text-emerald-600'}">${item.type === 'poll' ? '選擇題' : '文字雲'}</span>
+                            </div>
+                            ${questions.length > 1 ? `
+                            <button type="button" data-del-id="${item.id}" class="btn-del-q p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-white opacity-100 sm:opacity-0 group-hover:opacity-100 transition-opacity" title="刪除題目">
+                                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                            </button>` : ''}
+                        </div>
+                        <p class="font-bold text-sm text-slate-800 mt-1.5 line-clamp-2">${escapeHtml(item.title)}</p>
+                        <div class="mt-2 flex items-center justify-between text-[11px] text-slate-400">
+                            <span>${item.isLocked ? '🔒 已鎖定' : '🟢 開放中'}</span>
+                            <span class="font-semibold text-slate-500">${count} 筆作答</span>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            listEl.querySelectorAll('.host-q-item').forEach(el => {
+                el.addEventListener('click', (e) => {
+                    if (e.target.closest('.btn-del-q')) return;
+                    const qid = el.dataset.qid;
+                    if (qid !== state.roomData.activeQuestionId) {
+                        dbUpdateRoom(state.roomCode, { activeQuestionId: qid });
+                    }
+                });
+            });
+            listEl.querySelectorAll('.btn-del-q').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const delId = btn.dataset.delId;
+                    const nextQs = questions.filter(x => x.id !== delId);
+                    const nextActive = (state.roomData.activeQuestionId === delId) ? nextQs[0].id : state.roomData.activeQuestionId;
+                    dbUpdateRoom(state.roomCode, { questions: nextQs, activeQuestionId: nextActive });
+                    showToast("已刪除題目", "info");
+                });
+            });
+
+            if (!currentQ) return;
+
+            // 2. 更新控制按鈕狀態
+            document.getElementById('btn-prev-q').disabled = currentIdx <= 0;
+            document.getElementById('btn-next-q').disabled = currentIdx >= questions.length - 1;
+
+            const qResponses = state.responses.filter(r => r.questionId === currentQ.id);
+            document.getElementById('stage-q-badge').textContent = `第 ${currentIdx + 1} / ${questions.length} 題・${currentQ.type === 'poll' ? '選擇題' : '文字雲'}`;
+            document.getElementById('stage-question-title').textContent = currentQ.title;
+            document.getElementById('stage-count-label').textContent = currentQ.type === 'poll' ? '總投票人數' : '總提交則數';
+            document.getElementById('stage-response-count').textContent = qResponses.length;
+
+            // 鎖定狀態 UI
+            const statusBadge = document.getElementById('stage-status-badge');
+            const btnLock = document.getElementById('btn-toggle-lock');
+            if (currentQ.isLocked) {
+                statusBadge.className = "px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200 flex items-center gap-1.5";
+                statusBadge.innerHTML = `<i data-lucide="lock" class="w-3.5 h-3.5"></i>已鎖定作答`;
+                btnLock.className = "px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm flex items-center gap-1.5 shadow-sm transition-colors";
+                document.getElementById('text-toggle-lock').textContent = "開放作答";
+            } else {
+                statusBadge.className = "px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1.5";
+                statusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>開放作答中`;
+                btnLock.className = "px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm flex items-center gap-1.5 shadow-sm transition-colors";
+                document.getElementById('text-toggle-lock').textContent = "鎖定作答";
+            }
+
+            // 隱藏結果狀態 UI
+            const btnResults = document.getElementById('btn-toggle-results');
+            const hiddenBanner = document.getElementById('stage-hidden-results-banner');
+            const pollContainer = document.getElementById('stage-poll-container');
+            const wcContainer = document.getElementById('stage-wordcloud-container');
+
+            if (currentQ.hideResults) {
+                btnResults.className = "px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm flex items-center gap-1.5 shadow-sm transition-colors";
+                document.getElementById('text-toggle-results').textContent = "顯示結果";
+                document.getElementById('stage-hidden-count-text').textContent = `結果已隱藏，目前已有 ${qResponses.length} 人作答`;
+                hiddenBanner.classList.remove('hidden');
+                pollContainer.classList.add('hidden');
+                wcContainer.classList.add('hidden');
+            } else {
+                btnResults.className = "px-3.5 py-2 rounded-xl bg-slate-700 hover:bg-slate-800 text-white font-bold text-sm flex items-center gap-1.5 shadow-sm transition-colors";
+                document.getElementById('text-toggle-results').textContent = "隱藏結果";
+                hiddenBanner.classList.add('hidden');
+
+                if (currentQ.type === 'poll') {
+                    wcContainer.classList.add('hidden');
+                    pollContainer.classList.remove('hidden');
+                    renderStagePoll(currentQ, qResponses);
+                } else {
+                    pollContainer.classList.add('hidden');
+                    wcContainer.classList.remove('hidden');
+                    renderStageWordCloud(qResponses);
+                }
+            }
+            refreshIcons();
+        }
+
+        function renderStagePoll(question, responses) {
+            const container = document.getElementById('stage-poll-container');
+            const total = responses.length;
+            const counts = {};
+            question.options.forEach(o => counts[o.id] = 0);
+            responses.forEach(r => { if (counts[r.optionId] !== undefined) counts[r.optionId]++; });
+
+            const maxVal = Math.max(...Object.values(counts), 0);
+
+            container.innerHTML = question.options.map((opt, idx) => {
+                const c = counts[opt.id] || 0;
+                const pct = total > 0 ? Math.round((c / total) * 100) : 0;
+                const isTop = total > 0 && c === maxVal;
+                const barColor = POLL_COLORS[idx % POLL_COLORS.length];
+
+                return `
+                    <div class="bg-slate-50 rounded-2xl p-4 sm:p-5 border ${isTop ? 'border-indigo-300 shadow-sm' : 'border-slate-200/70'}">
+                        <div class="flex items-center justify-between gap-4 mb-2.5">
+                            <div class="flex items-center gap-3 min-w-0">
+                                <span class="w-8 h-8 rounded-xl ${barColor} text-white font-black text-sm flex items-center justify-center shrink-0">
+                                    ${String.fromCharCode(65 + idx)}
+                                </span>
+                                <span class="font-bold text-lg sm:text-xl text-slate-800 truncate">${escapeHtml(opt.text)}</span>
+                            </div>
+                            <div class="flex items-baseline gap-2.5 shrink-0">
+                                <span class="text-sm font-bold text-slate-500">${c} 票</span>
+                                <span class="text-2xl sm:text-3xl font-black font-mono ${isTop ? 'text-indigo-600' : 'text-slate-700'}">${pct}%</span>
+                            </div>
+                        </div>
+                        <div class="w-full h-4 sm:h-5 bg-slate-200/80 rounded-full overflow-hidden">
+                            <div class="h-full ${barColor} rounded-full transition-all duration-700 ease-out" style="width: ${pct}%"></div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function renderStageWordCloud(responses) {
+            const canvasEl = document.getElementById('wordcloud-canvas');
+            const freqMap = new Map();
+
+            responses.forEach(r => {
+                const raw = (r.text || '').trim();
+                if (!raw) return;
+                const key = raw.toLowerCase();
+                if (freqMap.has(key)) freqMap.get(key).count += 1;
+                else freqMap.set(key, { text: raw, count: 1 });
+            });
+
+            const sorted = Array.from(freqMap.values()).sort((a, b) => b.count - a.count);
+            if (sorted.length === 0) {
+                canvasEl.innerHTML = `<p class="text-slate-400 font-medium text-lg py-10">等待觀眾送出第一個詞彙...</p>`;
+                return;
+            }
+
+            const minC = sorted[sorted.length - 1].count;
+            const maxC = sorted[0].count;
+            const arranged = [];
+            sorted.forEach((item, i) => (i % 2 === 0 ? arranged.push(item) : arranged.unshift(item)));
+
+            canvasEl.innerHTML = arranged.map(item => {
+                const ratio = maxC > minC ? (item.count - minC) / (maxC - minC) : (maxC > 1 ? 0.8 : 0.45);
+                const sizeRem = (1.25 + ratio * 3.1).toFixed(2);
+                const weight = ratio > 0.6 ? '900' : (ratio > 0.3 ? '700' : '600');
+
+                let hash = 0;
+                for (let i = 0; i < item.text.length; i++) hash = item.text.charCodeAt(i) + ((hash << 5) - hash);
+                const color = WC_COLORS[Math.abs(hash) % WC_COLORS.length];
+                const rot = ratio > 0.75 ? 0 : [0, 0, -4, 4, -2, 2][Math.abs(hash) % 6];
+
+                return `
+                    <span class="word-cloud-item px-2 py-1 relative group"
+                          style="font-size:${sizeRem}rem; font-weight:${weight}; color:${color}; transform:rotate(${rot}deg); line-height:1.15;">
+                        ${escapeHtml(item.text)}
+                        <span class="opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-xs font-bold px-2 py-0.5 rounded-md whitespace-nowrap shadow-md">
+                            ${item.count} 次
+                        </span>
+                    </span>
+                `;
+            }).join('');
+        }
+
+        // 匯出目前題目 CSV
+        function exportCurrentQuestionCSV() {
+            const { q } = getActiveQuestion();
+            if (!q) return;
+            const qResponses = state.responses.filter(r => r.questionId === q.id);
+            let csv = "\uFEFF"; // UTF-8 BOM 避免 Excel 亂碼
+
+            if (q.type === 'poll') {
+                csv += "選項,得票數,百分比\n";
+                const total = qResponses.length;
+                q.options.forEach(opt => {
+                    const c = qResponses.filter(r => r.optionId === opt.id).length;
+                    const pct = total > 0 ? ((c / total) * 100).toFixed(1) + '%' : '0%';
+                    csv += `"${opt.text.replace(/"/g, '""')}",${c},${pct}\n`;
+                });
+            } else {
+                csv += "詞彙,出現次數\n";
+                const map = new Map();
+                qResponses.forEach(r => {
+                    const t = (r.text || '').trim();
+                    if (!t) return;
+                    const k = t.toLowerCase();
+                    map.has(k) ? map.get(k).count++ : map.set(k, { text: t, count: 1 });
+                });
+                Array.from(map.values()).sort((a, b) => b.count - a.count).forEach(item => {
+                    csv += `"${item.text.replace(/"/g, '""')}",${item.count}\n`;
+                });
+            }
+
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = `互動結果_${state.roomCode}_${q.type}.csv`;
+            link.click();
+            showToast("已匯出 CSV 結果檔案", "success");
+        }
+
+        // ==========================================
+        // 5. 觀眾作答邏輯與渲染
+        // ==========================================
+        async function enterAudienceMode(roomCode) {
+            if (!/^\d{6}$/.test(roomCode)) {
+                showToast("請輸入正確的 6 位數代碼", "error");
+                return;
+            }
+            const exists = await dbRoomExists(roomCode);
+            if (!exists) {
+                showToast("找不到此房間代碼，請確認螢幕上的數字", "error");
+                return;
+            }
+            switchView('audience');
+            document.getElementById('audience-room-code').textContent = roomCode;
+            subscribeRoom(roomCode);
+        }
+
+        function renderAudienceUI() {
+            const { q: currentQ, index: currentIdx } = getActiveQuestion();
+            if (!currentQ) return;
+
+            const lockedEl = document.getElementById('audience-locked-state');
+            const activeEl = document.getElementById('audience-active-state');
+
+            if (currentQ.isLocked) {
+                lockedEl.classList.remove('hidden');
+                activeEl.classList.add('hidden');
+                refreshIcons();
+                return;
+            }
+
+            lockedEl.classList.add('hidden');
+            activeEl.classList.remove('hidden');
+
+            document.getElementById('audience-q-type-badge').textContent = currentQ.type === 'poll' ? '選擇題' : '討論題・文字雲';
+            document.getElementById('audience-q-number').textContent = `第 ${currentIdx + 1} / ${state.roomData.questions.length} 題`;
+            document.getElementById('audience-question-title').textContent = currentQ.title;
+
+            const pollSec = document.getElementById('audience-poll-section');
+            const pollSub = document.getElementById('audience-poll-submitted');
+            const wcSec = document.getElementById('audience-wordcloud-section');
+
+            const voteStorageKey = `lp_voted_${state.roomCode}_${currentQ.id}`;
+            const wordsStorageKey = `lp_words_${state.roomCode}_${currentQ.id}`;
+
+            if (currentQ.type === 'poll') {
+                wcSec.classList.add('hidden');
+                const votedOptionId = localStorage.getItem(voteStorageKey);
+
+                if (votedOptionId) {
+                    pollSec.classList.add('hidden');
+                    pollSub.classList.remove('hidden');
+                    const chosen = currentQ.options.find(o => o.id === votedOptionId);
+                    document.getElementById('audience-my-choice').textContent = chosen ? chosen.text : '已選擇';
+                } else {
+                    pollSub.classList.add('hidden');
+                    pollSec.classList.remove('hidden');
+
+                    const optContainer = document.getElementById('audience-poll-options');
+                    optContainer.innerHTML = currentQ.options.map((opt, idx) => {
+                        const isSel = state.selectedOptionId === opt.id;
+                        return `
+                            <button type="button" data-opt-id="${opt.id}" class="aud-opt-btn w-full text-left p-4 sm:p-5 rounded-2xl border-2 transition-all flex items-center gap-3.5 ${isSel ? 'border-indigo-600 bg-indigo-50/70 shadow-md' : 'border-slate-200 bg-white hover:border-indigo-300'}">
+                                <span class="w-9 h-9 rounded-xl font-black text-sm flex items-center justify-center shrink-0 ${isSel ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'}">
+                                    ${String.fromCharCode(65 + idx)}
+                                </span>
+                                <span class="font-bold text-base sm:text-lg text-slate-800 flex-1">${escapeHtml(opt.text)}</span>
+                            </button>
+                        `;
+                    }).join('');
+
+                    optContainer.querySelectorAll('.aud-opt-btn').forEach(btn => {
+                        btn.addEventListener('click', () => {
+                            state.selectedOptionId = btn.dataset.optId;
+                            document.getElementById('btn-submit-poll').disabled = false;
+                            renderAudienceUI();
+                        });
+                    });
+                    document.getElementById('btn-submit-poll').disabled = !state.selectedOptionId;
+                }
+            } else {
+                pollSec.classList.add('hidden');
+                pollSub.classList.add('hidden');
+                wcSec.classList.remove('hidden');
+
+                let myWords = [];
+                try { myWords = JSON.parse(localStorage.getItem(wordsStorageKey)) || []; } catch {}
+                const remaining = Math.max(0, 3 - myWords.length);
+
+                document.getElementById('audience-word-quota').textContent = remaining > 0 ? `還可送出 ${remaining} 次` : '已達送出上限 (3 次)';
+                const inputEl = document.getElementById('input-audience-word');
+                const submitBtn = document.getElementById('btn-submit-word');
+                inputEl.disabled = remaining === 0;
+                submitBtn.disabled = remaining === 0;
+                inputEl.placeholder = remaining === 0 ? '已完成本題作答，請看大螢幕！' : '請輸入詞彙（最多 25 字）';
+
+                const box = document.getElementById('audience-submitted-words-box');
+                const list = document.getElementById('audience-submitted-words-list');
+                if (myWords.length > 0) {
+                    box.classList.remove('hidden');
+                    list.innerHTML = myWords.map(w => `
+                        <span class="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-sm">${escapeHtml(w)}</span>
+                    `).join('');
+                } else {
+                    box.classList.add('hidden');
+                }
+            }
+            refreshIcons();
+        }
+
+        // ==========================================
+        // 6. 題目編輯器與事件綁定
+        // ==========================================
+        function addOptionInput(val = '') {
+            const list = document.getElementById('editor-options-list');
+            if (list.children.length >= 8) {
+                showToast("最多可設定 8 個選項", "info");
+                return;
+            }
+            const row = document.createElement('div');
+            row.className = 'flex items-center gap-2';
+            row.innerHTML = `
+                <input type="text" value="${escapeHtml(val)}" maxlength="60" placeholder="輸入選項內容"
+                    class="flex-1 px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500 focus:bg-white text-sm">
+                <button type="button" class="btn-rm-opt p-2 text-slate-400 hover:text-rose-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+            `;
+            row.querySelector('.btn-rm-opt').addEventListener('click', () => {
+                if (list.children.length <= 2) {
+                    showToast("選擇題至少需要 2 個選項", "info");
+                    return;
+                }
+                row.remove();
+            });
+            list.appendChild(row);
+            refreshIcons();
+        }
+
+        function toggleFullscreen() {
+            const stage = document.getElementById('presentation-stage');
+            const exitBtn = document.getElementById('btn-exit-fullscreen');
+            state.isFullscreen = !state.isFullscreen;
+            stage.classList.toggle('presentation-fullscreen', state.isFullscreen);
+            exitBtn.classList.toggle('hidden', !state.isFullscreen);
+            exitBtn.classList.toggle('inline-flex', state.isFullscreen);
+            refreshIcons();
+        }
+
+        function bindEvents() {
+            document.getElementById('btn-close-local-banner').addEventListener('click', () => {
+                document.getElementById('local-mode-banner').classList.add('hidden');
+            });
+
+            // 首頁表單
+            const codeInp = document.getElementById('input-room-code');
+            codeInp.addEventListener('input', e => e.target.value = e.target.value.replace(/\D/g, '').slice(0, 6));
+            document.getElementById('form-join-audience').addEventListener('submit', e => {
+                e.preventDefault();
+                enterAudienceMode(codeInp.value.trim());
+            });
+
+            document.getElementById('btn-create-session').addEventListener('click', createNewSession);
+
+            const rejoinInp = document.getElementById('input-host-rejoin');
+            rejoinInp.addEventListener('input', e => e.target.value = e.target.value.replace(/\D/g, '').slice(0, 6));
+            document.getElementById('btn-rejoin-host').addEventListener('click', () => enterHostMode(rejoinInp.value.trim()));
+
+            // 主持人頂部工具
+            document.getElementById('btn-host-home').addEventListener('click', () => { cleanupListeners(); switchView('home'); });
+            document.getElementById('btn-copy-link').addEventListener('click', () => {
+                if (!state.roomCode) return;
+                const inp = document.createElement('input');
+                inp.value = getAudienceJoinUrl(state.roomCode);
+                document.body.appendChild(inp);
+                inp.select();
+                document.execCommand('copy');
+                document.body.removeChild(inp);
+                showToast("已複製觀眾加入連結！", "success");
+            });
+
+            const openQr = () => document.getElementById('modal-qr').classList.remove('hidden');
+            document.getElementById('btn-show-qr-modal').addEventListener('click', openQr);
+            document.getElementById('sidebar-qrcode').addEventListener('click', openQr);
+            document.getElementById('btn-close-qr-modal').addEventListener('click', () => document.getElementById('modal-qr').classList.add('hidden'));
+
+            document.getElementById('btn-top-fullscreen').addEventListener('click', toggleFullscreen);
+            document.getElementById('btn-exit-fullscreen').addEventListener('click', toggleFullscreen);
+
+            // 主持人單題控制
+            document.getElementById('btn-prev-q').addEventListener('click', () => {
+                const { index } = getActiveQuestion();
+                if (index > 0) dbUpdateRoom(state.roomCode, { activeQuestionId: state.roomData.questions[index - 1].id });
+            });
+            document.getElementById('btn-next-q').addEventListener('click', () => {
+                const { index } = getActiveQuestion();
+                if (index < state.roomData.questions.length - 1) {
+                    dbUpdateRoom(state.roomCode, { activeQuestionId: state.roomData.questions[index + 1].id });
+                }
+            });
+            document.getElementById('btn-toggle-lock').addEventListener('click', () => {
+                const { q, index } = getActiveQuestion();
+                if (!q) return;
+                const qs = [...state.roomData.questions];
+                qs[index] = { ...q, isLocked: !q.isLocked };
+                dbUpdateRoom(state.roomCode, { questions: qs });
+            });
+            document.getElementById('btn-toggle-results').addEventListener('click', () => {
+                const { q, index } = getActiveQuestion();
+                if (!q) return;
+                const qs = [...state.roomData.questions];
+                qs[index] = { ...q, hideResults: !q.hideResults };
+                dbUpdateRoom(state.roomCode, { questions: qs });
+            });
+
+            // 重置本題彈窗
+            document.getElementById('btn-reset-responses').addEventListener('click', () => {
+                document.getElementById('modal-confirm-reset').classList.remove('hidden');
+            });
+            document.getElementById('btn-cancel-reset').addEventListener('click', () => {
+                document.getElementById('modal-confirm-reset').classList.add('hidden');
+            });
+            document.getElementById('btn-confirm-reset').addEventListener('click', async () => {
+                document.getElementById('modal-confirm-reset').classList.add('hidden');
+                const { q } = getActiveQuestion();
+                if (!q) return;
+                const ok = await dbResetQuestionResponses(state.roomCode, q.id);
+                if (ok) showToast("已清空本題所有作答紀錄", "success");
+            });
+
+            document.getElementById('btn-export-csv').addEventListener('click', exportCurrentQuestionCSV);
+
+            // 新增題目彈窗
+            document.getElementById('btn-open-add-modal').addEventListener('click', () => {
+                document.getElementById('editor-q-title').value = '';
+                document.querySelector('input[name="q-type"][value="poll"]').checked = true;
+                document.getElementById('editor-poll-options-group').classList.remove('hidden');
+                document.getElementById('editor-options-list').innerHTML = '';
+                addOptionInput(''); addOptionInput(''); addOptionInput('');
+                document.getElementById('modal-question-editor').classList.remove('hidden');
+            });
+            document.getElementById('btn-close-editor-modal').addEventListener('click', () => document.getElementById('modal-question-editor').classList.add('hidden'));
+            document.getElementById('btn-cancel-editor').addEventListener('click', () => document.getElementById('modal-question-editor').classList.add('hidden'));
+            document.querySelectorAll('input[name="q-type"]').forEach(r => {
+                r.addEventListener('change', e => {
+                    document.getElementById('editor-poll-options-group').classList.toggle('hidden', e.target.value !== 'poll');
+                });
+            });
+            document.getElementById('btn-add-option-field').addEventListener('click', () => addOptionInput(''));
+
+            document.getElementById('form-question-editor').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const type = document.querySelector('input[name="q-type"]:checked').value;
+                const title = document.getElementById('editor-q-title').value.trim();
+                if (!title) return;
+
+                let options = [];
+                if (type === 'poll') {
+                    const texts = Array.from(document.querySelectorAll('#editor-options-list input')).map(i => i.value.trim()).filter(Boolean);
+                    if (texts.length < 2) {
+                        showToast("請至少填寫 2 個選項", "error");
+                        return;
+                    }
+                    options = texts.map((t, i) => ({ id: `opt_${Date.now()}_${i}`, text: t }));
+                }
+
+                const newQ = { id: 'q_' + Date.now(), type, title, options, isLocked: false, hideResults: false };
+                const nextQs = [...(state.roomData.questions || []), newQ];
+                await dbUpdateRoom(state.roomCode, { questions: nextQs, activeQuestionId: newQ.id });
+                document.getElementById('modal-question-editor').classList.add('hidden');
+                showToast("已新增題目並切換至該題", "success");
+            });
+
+            // 觀眾端事件
+            document.getElementById('btn-audience-leave').addEventListener('click', () => { cleanupListeners(); switchView('home'); });
+
+            document.getElementById('btn-submit-poll').addEventListener('click', async () => {
+                const { q } = getActiveQuestion();
+                if (!q || !state.selectedOptionId) return;
+                const ok = await dbAddResponse(state.roomCode, {
+                    questionId: q.id,
+                    type: 'poll',
+                    optionId: state.selectedOptionId,
+                    clientId: CLIENT_ID,
+                    createdAt: Date.now()
+                });
+                if (ok) {
+                    localStorage.setItem(`lp_voted_${state.roomCode}_${q.id}`, state.selectedOptionId);
+                    state.selectedOptionId = null;
+                    if (typeof confetti === 'function') confetti({ particleCount: 45, spread: 60, origin: { y: 0.7 } });
+                    showToast("已收到你的投票！", "success");
+                    renderAudienceUI();
+                }
+            });
+
+            document.getElementById('form-submit-word').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const { q } = getActiveQuestion();
+                const inp = document.getElementById('input-audience-word');
+                const word = inp.value.trim();
+                if (!q || !word) return;
+
+                const key = `lp_words_${state.roomCode}_${q.id}`;
+                let myWords = [];
+                try { myWords = JSON.parse(localStorage.getItem(key)) || []; } catch {}
+                if (myWords.length >= 3) return;
+
+                const ok = await dbAddResponse(state.roomCode, {
+                    questionId: q.id,
+                    type: 'wordcloud',
+                    text: word,
+                    clientId: CLIENT_ID,
+                    createdAt: Date.now()
+                });
+                if (ok) {
+                    myWords.push(word);
+                    localStorage.setItem(key, JSON.stringify(myWords));
+                    inp.value = '';
+                    if (typeof confetti === 'function') confetti({ particleCount: 30, spread: 50, origin: { y: 0.7 } });
+                    showToast(`已送出「${word}」！`, "success");
+                    renderAudienceUI();
+                }
+            });
+        }
+
+        // 啟動應用程式
+        window.addEventListener('DOMContentLoaded', () => {
+            updateConnectionStatusUI();
+            bindEvents();
+            refreshIcons();
+
+            const codeParam = new URLSearchParams(window.location.search).get('code');
+            if (codeParam && /^\d{6}$/.test(codeParam)) {
+                document.getElementById('input-room-code').value = codeParam;
+                enterAudienceMode(codeParam);
+            } else {
+                switchView('home');
+            }
+        });
+    </script>
+</body>
+</html>
